@@ -1,0 +1,504 @@
+openapi: 3.1.0
+info:
+  title: File Storage API
+  version: 1.0.0
+  description: "REST API for variant 11, file storage similar to a small cloud disk. Implementation target: C++17 and Poco."
+servers:
+  - url: http://localhost:8080
+tags:
+  - name: auth
+  - name: users
+  - name: folders
+  - name: files
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: session-token
+  schemas:
+    CreateUserRequest:
+      type: object
+      required: [login, password, firstName, lastName]
+      properties:
+        login:
+          type: string
+          minLength: 3
+          examples: [alice]
+        password:
+          type: string
+          minLength: 6
+          examples: [S3cret123]
+        firstName:
+          type: string
+          examples: [Alice]
+        lastName:
+          type: string
+          examples: [Ivanova]
+    UserDto:
+      type: object
+      required: [id, login, firstName, lastName, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        login:
+          type: string
+        firstName:
+          type: string
+        lastName:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+    LoginRequest:
+      type: object
+      required: [login, password]
+      properties:
+        login:
+          type: string
+          examples: [alice]
+        password:
+          type: string
+          examples: [S3cret123]
+    TokenResponse:
+      type: object
+      required: [accessToken, tokenType, user]
+      properties:
+        accessToken:
+          type: string
+          examples: [0123456789abcdef]
+        tokenType:
+          type: string
+          examples: [Bearer]
+        user:
+          $ref: '#/components/schemas/UserDto'
+    CreateFolderRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          examples: [docs]
+        parentFolderId:
+          type: [string, 'null']
+          format: uuid
+          examples: [null]
+    FolderDto:
+      type: object
+      required: [id, name, parentFolderId, ownerUserId, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        parentFolderId:
+          type: [string, 'null']
+          format: uuid
+        ownerUserId:
+          type: string
+          format: uuid
+        createdAt:
+          type: string
+          format: date-time
+    CreateFileRequest:
+      type: object
+      required: [name, mediaType, contentBase64]
+      properties:
+        name:
+          type: string
+          examples: [report.txt]
+        mediaType:
+          type: string
+          examples: [text/plain]
+        contentBase64:
+          type: string
+          contentEncoding: base64
+          examples: [SGVsbG8=]
+    FileDto:
+      type: object
+      required: [id, folderId, name, mediaType, sizeBytes, contentBase64, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        folderId:
+          type: string
+          format: uuid
+        name:
+          type: string
+        mediaType:
+          type: string
+        sizeBytes:
+          type: integer
+          format: int64
+          minimum: 0
+        contentBase64:
+          type: string
+          contentEncoding: base64
+        createdAt:
+          type: string
+          format: date-time
+    ErrorResponse:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          examples: [VALIDATION_ERROR]
+        message:
+          type: string
+          examples: [Field must be non-empty]
+        details:
+          type: string
+  responses:
+    Unauthorized:
+      description: Missing or invalid bearer token.
+      headers:
+        WWW-Authenticate:
+          schema:
+            type: string
+          example: Bearer realm="file-storage-api"
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            missingToken:
+              value:
+                code: UNAUTHORIZED
+                message: Missing bearer token
+    BadRequest:
+      description: Invalid query parameters or malformed JSON.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    UnsupportedMediaType:
+      description: Request body is not application/json.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    ValidationError:
+      description: JSON is syntactically valid, but violates domain validation rules.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    NotFound:
+      description: Resource not found or not available for the current user.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Conflict:
+      description: Request conflicts with the current resource state.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+paths:
+  /:
+    get:
+      tags: [system]
+      summary: Health check
+      responses:
+        '200':
+          description: Service status.
+          content:
+            application/json:
+              schema:
+                type: object
+              examples:
+                ok:
+                  value:
+                    service: file-storage-api
+                    status: ok
+  /users:
+    post:
+      tags: [users]
+      summary: Create a new user
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateUserRequest'
+            examples:
+              alice:
+                value:
+                  login: alice
+                  password: S3cret123
+                  firstName: Alice
+                  lastName: Ivanova
+      responses:
+        '201':
+          description: User created.
+          headers:
+            Location:
+              schema:
+                type: string
+              example: /users?login=alice
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserDto'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+    get:
+      tags: [users]
+      summary: Search users by login or by first/last name masks
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: query
+          name: login
+          schema:
+            type: string
+          example: alice
+        - in: query
+          name: firstNameMask
+          schema:
+            type: string
+          description: Prefix mask. A trailing asterisk is accepted, e.g. Ali*.
+          example: Ali*
+        - in: query
+          name: lastNameMask
+          schema:
+            type: string
+          description: Prefix mask. A trailing asterisk is accepted, e.g. Iva*.
+          example: Iva*
+      responses:
+        '200':
+          description: Matching users. Empty search result is represented as an empty array.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/UserDto'
+              examples:
+                one:
+                  value:
+                    - id: 11111111-1111-1111-1111-111111111111
+                      login: alice
+                      firstName: Alice
+                      lastName: Ivanova
+                      createdAt: '2026-05-03T10:00:00Z'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /auth/login:
+    post:
+      tags: [auth]
+      summary: Login and receive a bearer session token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+            examples:
+              alice:
+                value:
+                  login: alice
+                  password: S3cret123
+      responses:
+        '200':
+          description: Login succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /folders:
+    post:
+      tags: [folders]
+      summary: Create a folder for the current user
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateFolderRequest'
+            examples:
+              rootFolder:
+                value:
+                  name: docs
+                  parentFolderId: null
+      responses:
+        '201':
+          description: Folder created.
+          headers:
+            Location:
+              schema:
+                type: string
+              example: /folders/11111111-1111-1111-1111-111111111111
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FolderDto'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+    get:
+      tags: [folders]
+      summary: List all folders of the current user
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Folders owned by the authenticated user.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/FolderDto'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /folders/{folderId}:
+    delete:
+      tags: [folders]
+      summary: Delete an empty folder
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: folderId
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: Folder deleted.
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /folders/{folderId}/files:
+    post:
+      tags: [files]
+      summary: Create a file in a folder
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: folderId
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateFileRequest'
+            examples:
+              textFile:
+                value:
+                  name: report.txt
+                  mediaType: text/plain
+                  contentBase64: SGVsbG8=
+      responses:
+        '201':
+          description: File created.
+          headers:
+            Location:
+              schema:
+                type: string
+              example: /folders/{folderId}/files/report.txt
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FileDto'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /folders/{folderId}/files/{fileName}:
+    get:
+      tags: [files]
+      summary: Get a file by name within a folder
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: folderId
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - in: path
+          name: fileName
+          required: true
+          schema:
+            type: string
+          example: report.txt
+      responses:
+        '200':
+          description: File found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FileDto'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [files]
+      summary: Delete a file by name within a folder
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: folderId
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - in: path
+          name: fileName
+          required: true
+          schema:
+            type: string
+      responses:
+        '204':
+          description: File deleted.
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /files:
+    get:
+      tags: [files]
+      summary: Search current user's files by file name
+      description: Auxiliary endpoint for the wording "get file by name" when folder id is not provided. Returns an array because file names may repeat across folders.
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: query
+          name: name
+          required: true
+          schema:
+            type: string
+          example: report.txt
+      responses:
+        '200':
+          description: Matching files.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/FileDto'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
